@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>LowkeyBox</AssemblyName>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- サーバー向けGCを無効化し、省メモリなワークステーションGCにする -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="NAudio.Vorbis" Version="1.5.0" />
+    <EmbeddedResource Include="jukebox.png" LogicalName="jukebox.png" />
+    <EmbeddedResource Include="notes.png" LogicalName="notes.png" />
+    <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+    <EmbeddedResource Include="tray.ico" LogicalName="tray.ico" />
+    <EmbeddedResource Include="font.ttf" LogicalName="font.ttf" />
+    <!-- サンプル曲だけを同梱する (自分の曲は配布物に入らない) -->
+    <None Include="music\A_cup_of_tea-DELETE_THIS.mp3" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="LICENSE;THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,10 @@
+bin/
+obj/
+release/
+dist/
+.vs/
+*.user
+
+# 自分の曲は公開しない (サンプル曲だけ残す)
+music/*
+!music/A_cup_of_tea-DELETE_THIS.mp3

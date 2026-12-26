@@ -22,7 +22,7 @@ A lightweight desktop mini music player for Windows that sits quietly in the cor
 
 .NET のインストールは不要です。
 
-1. [Releases](https://claude.ai/releases/latest) から最新のZIPをダウンロードして展開します。
+1. [Releases](https://github.com/tsc032/Lowkeybox/releases) から最新のZIPをダウンロードして展開します。
 2. `LowkeyBox.exe` を起動し、▶ を押すとサンプル曲が流れます。
 3. 好きな曲を `music` フォルダ（サブフォルダ可）に入れ、右クリックの「曲を再読み込み」を押します。
 
@@ -72,7 +72,7 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 - **ソースコード**：[MIT License](LICENSE)
 - **サードパーティ素材・フォント・ライブラリ**：[Third-Party Notices](THIRD-PARTY-NOTICES.md)
 - `jukebox.png` と `notes.png` はMinecraftの見た目に基づく画像で、素材の権利はMojang AB / Microsoft Corporationに帰属します。MIT Licenseの対象外です。
-- **連絡先**：[GitHub Issues](https://claude.ai/issues)
+- **連絡先**：[GitHub Issues](https://github.com/tsc032/Lowkeybox/issues)
 
 **本ソフトウェアはMinecraftの公式製品ではなく、Mojang StudiosおよびMicrosoftとは一切関係ありません。**
 
@@ -92,7 +92,7 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 
 No .NET installation is required.
 
-1. Download the latest ZIP from [Releases](https://claude.ai/releases/latest) and extract it.
+1. Download the latest ZIP from [Releases](https://github.com/tsc032/Lowkeybox/releases) and extract it.
 2. Run `LowkeyBox.exe` and press ▶ to play the sample track.
 3. Add your favorite music to the `music` folder (subfolders are supported), then right-click and select **Reload Songs**.
 
@@ -142,6 +142,6 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 - **Source Code**: [MIT License](LICENSE)
 - **Third-Party Assets, Fonts & Libraries**: [Third-Party Notices](THIRD-PARTY-NOTICES.md)
 - `jukebox.png` and `notes.png` are based on Minecraft's visual style. All rights to these assets belong to Mojang AB / Microsoft Corporation. They are not covered by the MIT License.
-- **Contact**: [GitHub Issues](https://claude.ai/issues)
+- **Contact**: [GitHub Issues](https://github.com/tsc032/Lowkeybox/issues)
 
 **NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG STUDIOS OR MICROSOFT.**

@@ -1,6 +1,6 @@
 # LowkeyBox
 
-<img width="462" height="534" alt="lowkeybox" src="https://github.com/user-attachments/assets/585e79fb-f007-429a-9afb-26dd81e29af4" />
+<img width="240" alt="lowkeybox" src="https://github.com/user-attachments/assets/585e79fb-f007-429a-9afb-26dd81e29af4" />
 
 **— a Minecraft-inspired jukebox for your desktop**
 

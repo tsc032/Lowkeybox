@@ -57,6 +57,16 @@ A lightweight desktop mini music player for Windows that sits quietly in the cor
 | `R` | リピート切替 |
 | `Esc` | 終了 |
 
+### アップデート方法
+
+1. 最新版のZIPファイルをダウンロードします。
+2. LowkeyBoxを終了します。
+3. ダウンロードしたZIPファイルを展開して開き、中にあるファイルとフォルダをすべて選択します。
+4. 選択したファイルとフォルダを、現在LowkeyBoxを使用しているフォルダにコピーします。
+5. 同じ名前のファイルがある場合は、「ファイルを置き換える」を選択してください。
+
+音楽ファイルと設定はそのまま引き継がれます。
+
 ### ソースからビルド
 
 [.NET 10 SDK](https://dotnet.microsoft.com/download) が必要です。
@@ -132,6 +142,16 @@ To remove it manually:
 | `S` | Toggle Shuffle |
 | `R` | Cycle Repeat Mode |
 | `Esc` | Quit |
+
+### How to update
+
+1. Download the latest ZIP file.
+2. Quit LowkeyBox.
+3. Extract and open the downloaded ZIP file, then select all files and folders inside.
+4. Copy the selected files and folders into your existing LowkeyBox folder.
+5. If Windows asks whether to replace files with the same names, select **Replace the files in the destination**.
+
+Your music files and settings will be preserved.
 
 ### Build from Source
 

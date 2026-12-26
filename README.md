@@ -13,7 +13,7 @@ A lightweight desktop mini music player for Windows that sits quietly in the cor
 ### 特徴
 
 - **軽量・透過ウィンドウ**：作業の邪魔にならない小さな設計＆常時最前面表示対応
-- **音に連動する音符アニメーション**：曲の音が急に大きくなる瞬間に合わせて音符が浮かびます
+- **音に連動する音符アニメーション**：曲の音が急に大きくなる瞬間に合わせて音符が浮かびます（特に強い音では2個同時）
 - **サブフォルダ対応**：`music` フォルダ内の楽曲（`.ogg` / `.mp3` / `.wav` / `.flac` / `.m4a`）を自動読み込み
 - **設定の自動保存**：位置・サイズ・音量・シャッフル・リピート・UI表示状態を次回起動時に復元
 - **タスクトレイ常駐＆日英対応**：トレイに隠して音楽だけ流せます。日本語 / English 切替対応
@@ -29,6 +29,10 @@ A lightweight desktop mini music player for Windows that sits quietly in the cor
 ※ 署名のないアプリのため、初回起動時にWindowsの警告が出る場合があります。
 
 ### 削除方法
+
+アプリを終了して、`Uninstall.exe` を実行します。本体・設定・サンプル曲・スタートアップ登録を削除します。自分で入れた曲は残ります。
+
+手動で削除する場合：
 
 1. 右クリックメニューの「PC起動時に開く」をオフにして、アプリを終了します。
 2. 展開したフォルダを削除します（残したい曲は先に移してください）。
@@ -63,6 +67,8 @@ dotnet run -c Release
 
 #### 配布用exeの作成
 
+Windowsで実行すると、`Uninstall.exe` も一緒に作られます。
+
 ```bash
 dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o release
 ```
@@ -83,7 +89,7 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 ### Features
 
 - **Lightweight & Transparent Window**: A compact design that stays out of your way, with support for always-on-top mode.
-- **Sound-Reactive Note Animation**: Musical notes float up in response to sudden increases in audio volume. During quieter sections, notes appear approximately every 2 seconds. You can also switch to a fixed interval or disable the animation entirely.
+- **Sound-Reactive Note Animation**: Musical notes float up in response to sudden increases in audio volume, two at a time on especially strong ones. During quieter sections, notes appear approximately every 2 seconds. You can also switch to a fixed interval or disable the animation entirely.
 - **Subfolder Support**: Automatically loads music files from the `music` folder, including subfolders. Supported formats: `.ogg` / `.mp3` / `.wav` / `.flac` / `.m4a`.
 - **Automatic Settings Persistence**: Restores window position, size, volume, shuffle, repeat, and UI visibility settings on the next launch.
 - **System Tray & Bilingual Support**: Keep the music playing while LowkeyBox is hidden in the system tray. Supports Japanese and English.
@@ -99,6 +105,10 @@ No .NET installation is required.
 *Windows may show a warning on first launch because the application is not code-signed.*
 
 ### Uninstall
+
+Exit the application, then run `Uninstall.exe`. It removes the app, settings, sample track, and startup entry. Your own music files are kept.
+
+To remove it manually:
 
 1. Turn off **Run at Startup** from the right-click menu, then exit the application.
 2. Delete the extracted folder. Move any music files you want to keep beforehand.
@@ -132,6 +142,8 @@ dotnet run -c Release
 ```
 
 #### Create a Standalone Executable
+
+On Windows, this also builds `Uninstall.exe`.
 
 ```bash
 dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o release

@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <AssemblyName>LowkeyBox</AssemblyName>
+    <Version>1.1.0</Version>
     <TargetFramework>net10.0-windows</TargetFramework>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <UseWindowsForms>true</UseWindowsForms>
@@ -23,4 +24,11 @@
     <None Include="LICENSE;THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- アンインストーラーは別の exe。publish のときに Windows 標準の csc でビルドする -->
+  <ItemGroup>
+    <Compile Remove="uninstaller\**" />
+  </ItemGroup>
+  <Target Name="BuildUninstaller" AfterTargets="Publish" Condition="'$(OS)' == 'Windows_NT'">
+    <Exec Command="&quot;$(WINDIR)\Microsoft.NET\Framework64\v4.0.30319\csc.exe&quot; /nologo /codepage:65001 /target:winexe &quot;/out:$(PublishDir)Uninstall.exe&quot; /r:System.Windows.Forms.dll uninstaller\Uninstall.cs" />
+  </Target>
 </Project>

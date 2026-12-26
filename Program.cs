@@ -6,11 +6,18 @@ using System.Collections.Concurrent;
 using NAudio.Vorbis;
 using NAudio.Wave;
 
-// 二重起動を防ぐ
-using var mutex = new Mutex(true, @"Local\LowkeyBox", out bool first);
-if (!first) return;
-ApplicationConfiguration.Initialize();
-Application.Run(new JukeboxForm());
+static class Program
+{
+    [STAThread]
+    static void Main()
+    {
+        // 二重起動を防ぐ
+        using var mutex = new Mutex(true, @"Local\LowkeyBox", out bool first);
+        if (!first) return;
+        ApplicationConfiguration.Initialize();
+        Application.Run(new JukeboxForm());
+    }
+}
 
 sealed class JukeboxForm : Form
 {
@@ -76,7 +83,11 @@ sealed class JukeboxForm : Form
     bool Playing => !_pausing && _out?.PlaybackState == PlaybackState.Playing;
     // フェード(0.2秒)が先読み分(約0.15秒)を抜けてから実際に止める
     readonly System.Windows.Forms.Timer _fade = new() { Interval = 400 };
-    bool _pausing;
+    bool _pausing, _loading;
+    int _generation; // 読み込みの取り消し用
+    bool Active => Playing || (_loading && _autoPlay);
+    bool _played; // 今の曲を一度でも再生したか
+    bool _autoPlay; // 読み込み後すぐ再生するか (false は先読みだけ)
     int _repeat = 1; // 0: オフ / 1: 全曲 / 2: 1曲
 
     public JukeboxForm()
@@ -180,7 +191,12 @@ sealed class JukeboxForm : Form
         get { var p = base.CreateParams; p.ExStyle |= 0x80000; /* WS_EX_LAYERED */ return p; }
     }
 
-    protected override void OnShown(EventArgs e) { base.OnShown(e); UpdateEffects(); }
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        UpdateEffects();
+        if (_list.Count > 0) StartTrack(1, false); // 最初の ▶ を待たせない
+    }
 
     static Stream Resource(string name) => typeof(JukeboxForm).Assembly.GetManifestResourceStream(name)!;
 
@@ -208,7 +224,7 @@ sealed class JukeboxForm : Form
             new(T("UI非表示", "Hide UI"), () => { _hideUi = !_hideUi; _drag = null; Hover(-1); Render(); }, _hideUi),
             new(T("音符アニメーション", "Note animation"), () => { _animate = !_animate; _notes.Clear(); UpdateEffects(); }, _animate)
         };
-        if (_animate) rows.Add(new(T("└ 音符を曲に合わせる", "└ Sync notes to music"), () => _sync = !_sync, _sync));
+        if (_animate) rows.Add(new(T("└ 音符を曲に合わせる", "└ Sync notes to music"), () => { _sync = !_sync; UpdateEffects(); }, _sync));
         rows.AddRange(new Row[]
         {
             Row.Line,
@@ -264,8 +280,12 @@ sealed class JukeboxForm : Form
         UpdateEffects();
     }
 
+    // 出力を開いてから実際に聞こえた曲の長さ (秒)。一時停止で送った無音は除く
+    double Played => Math.Max(0, _out!.GetPosition() / (double)_out.OutputWaveFormat.AverageBytesPerSecond
+                               - (_meter?.SilentSeconds ?? 0));
+
     double Progress => _out == null || _reader == null || _reader.TotalTime.TotalSeconds <= 0 ? 0
-        : Math.Clamp((_base + _out.GetPosition() / (double)_out.OutputWaveFormat.AverageBytesPerSecond)
+        : Math.Clamp((_base + Played)
                      / _reader.TotalTime.TotalSeconds, 0, 1);
 
     // 画面共有の選択画面などが描画を要求しても、白で塗らせない
@@ -322,10 +342,11 @@ sealed class JukeboxForm : Form
 
     void ToggleShuffle()
     {
-        var current = _list.Count > 0 && _out != null ? _list[_index] : null;
+        var current = _list.Count > 0 && _played ? _list[_index] : null;
         _shuffle = !_shuffle;
         Reorder(current);
-        Render();
+        if (current == null && _list.Count > 0) StartTrack(1, false); // 未再生なら選び直して先読み
+        else Render();
     }
 
     void SetVolume(double value)
@@ -337,10 +358,10 @@ sealed class JukeboxForm : Form
 
     void Reload()
     {
-        bool resume = Playing;
+        bool resume = Active;
         StopTrack();
         LoadList();
-        if (resume) StartTrack(); else UpdateEffects();
+        StartTrack(1, resume);
     }
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -378,6 +399,9 @@ sealed class JukeboxForm : Form
 
     void StopTrack()
     {
+        _generation++;
+        _played = false;
+        _loading = false;
         _fade.Stop();
         _pausing = false;
         if (_out != null) { _out.PlaybackStopped -= OnStopped; _out.Dispose(); _out = null; }
@@ -386,44 +410,78 @@ sealed class JukeboxForm : Form
     }
 
     // 開けないファイルは飛ばす (最大で一周)
-    void StartTrack(int step = 1)
+    // ファイルと出力の開閉は裏で行い、その間も画面(音符)を止めない
+    async void StartTrack(int step = 1, bool play = true)
     {
-        StopTrack();
+        _autoPlay = _played = play;
+        var oldOut = _out;
+        var oldReader = _reader;
+        if (oldOut != null) oldOut.PlaybackStopped -= OnStopped;
+        _out = null; _reader = null; _meter = null;
+        _fade.Stop();
+        _pausing = false;
         _error = null;
-        for (int tries = 0; tries < _list.Count; tries++)
+        _loading = true;
+        int id = ++_generation, index = _index;
+        var files = _list.ToArray();
+        // 通知が画面側に届くように、出力は画面のスレッドで作る
+        var output = new WaveOutEvent { DesiredLatency = 150, NumberOfBuffers = 3 };
+        output.PlaybackStopped += OnStopped;
+        UpdateEffects();
+
+        WaveStream? reader = null;
+        OnsetMeter? meter = null;
+        await Task.Run(() =>
         {
-            try
+            try { oldOut?.Dispose(); oldReader?.Dispose(); }
+            catch (Exception) { /* 閉じる失敗は無視して次の曲へ */ }
+            for (int tries = 0; tries < files.Length && meter == null; tries++)
             {
-                var file = _list[_index];
-                _reader = file.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase)
-                    ? new VorbisWaveReader(file) : new AudioFileReader(file);
-                OpenOutput();
-                _out!.Play();
-                break;
+                try
+                {
+                    var file = files[index];
+                    reader = file.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase)
+                        ? new VorbisWaveReader(file) : new AudioFileReader(file);
+                    var m = new OnsetMeter((ISampleProvider)reader);
+                    output.Init(m);
+                    meter = m;
+                }
+                catch (Exception)
+                {
+                    reader?.Dispose();
+                    reader = null;
+                    index = (index + step + files.Length) % files.Length;
+                }
             }
-            catch (Exception)
-            {
-                StopTrack();
-                _error = ("再生できません", "Can't play");
-                _index = (_index + step + _list.Count) % _list.Count;
-            }
+        });
+
+        if (id != _generation || IsDisposed) { output.Dispose(); reader?.Dispose(); return; } // 別の操作が先に来た
+        _loading = false;
+        try
+        {
+            if (meter == null) throw new InvalidOperationException();
+            meter.Volume = _volume * _volume;
+            _index = index; _reader = reader; _meter = meter; _out = output;
+            _base = 0;
+            _lastNote = -10;
+            if (_autoPlay) output.Play(); // 読み込み中に ▶ が押された場合も含む
         }
-        if (_out != null) _error = null;
+        catch (Exception)
+        {
+            output.Dispose();
+            _out = null;
+            if (files.Length > 0) _error = ("再生できません", "Can't play"); // 空なら「曲がありません」
+        }
         UpdateEffects();
     }
 
-    // 聞こえていた位置まで戻して出力を作り直す (次の再生はフェードインで始まる)
+    // フェードが終わったら、出力は残したまま一時停止する (すぐ終わる)
     void FinishPause()
     {
         _fade.Stop();
-        if (!_pausing || _out == null || _reader == null) return;
-        try
-        {
-            double heard = _base + _out.GetPosition() / (double)_out.OutputWaveFormat.AverageBytesPerSecond;
-            _reader.CurrentTime = TimeSpan.FromSeconds(Math.Max(0, heard - 0.15));
-            OpenOutput();
-        }
-        catch (Exception) { StopTrack(); _error = ("再生エラー", "Playback error"); }
+        if (!_pausing || _out == null) return;
+        _out.Pause();
+        _pausing = false;
         UpdateEffects();
     }
 
@@ -433,16 +491,22 @@ sealed class JukeboxForm : Form
         if (e.Exception != null) { StopTrack(); _error = ("再生エラー", "Playback error"); UpdateEffects(); }
         else if (_pausing) Skip(1, false); // 一時停止の操作中に曲が終わった
         else if (_repeat == 2) StartTrack();
-        else if (_repeat == 0 && _index == _list.Count - 1) { StopTrack(); _index = 0; UpdateEffects(); }
+        else if (_repeat == 0 && _index == _list.Count - 1) { _index = 0; StartTrack(1, false); }
         else Skip(1, true);
     }
 
     void TogglePlay()
     {
+        if (_loading)
+        {
+            if (_autoPlay) { StopTrack(); UpdateEffects(); } // 再生を取り消す
+            else _autoPlay = _played = true;                           // 先読みが終わりしだい再生
+            return;
+        }
         if (_out == null) { StartTrack(); return; }
         if (_pausing) { _pausing = false; _fade.Stop(); _meter!.Target = 1; } // 止まる前に再開
         else if (Playing) { _pausing = true; _meter!.Target = 0; _fade.Start(); }
-        else _out.Play();
+        else { _meter!.Target = 1; _out.Play(); _played = true; }
         UpdateEffects();
     }
 
@@ -451,15 +515,17 @@ sealed class JukeboxForm : Form
         if (_list.Count == 0) return;
         _index = (_index + step + _list.Count) % _list.Count;
         if (play) StartTrack(step);
-        else { StopTrack(); UpdateEffects(); }
+        else StartTrack(step, false); // 停止中は次の曲を先読みする
     }
 
     // 再生中だけ描画ループを動かす
     void UpdateEffects()
     {
         UpdateTray();
+        if (_meter != null) _meter.Analyze = Visible && _animate && _sync;
         // トレイに隠している間は描画用のタイマーを両方止める
         if (Visible && Playing) { _repair.Stop(); _anim.Start(); }
+        else if (Visible && _notes.Count > 0) { _repair.Stop(); _anim.Start(); } // 出ている音符が消えるまで動かす
         else { _anim.Stop(); _notes.Clear(); if (Visible) _repair.Start(); else _repair.Stop(); }
         Render();
     }
@@ -481,20 +547,29 @@ sealed class JukeboxForm : Form
 
     void Animate()
     {
-        if (_out == null || _meter == null) return;
-        if (_overflow) _scroll += _anim.Interval * 0.03f; // 約 30px/秒
-        // 実際にスピーカーから出た位置 (秒)
-        double now = _out.GetPosition() / (double)_out.OutputWaveFormat.AverageBytesPerSecond;
-        bool hit = false;
-        while (_meter.Onsets.TryPeek(out var t) && t <= now) { _meter.Onsets.TryDequeue(out _); hit = true; }
-
-        // 曲に合わせる場合も、静かな部分では 2 秒ごとに出す
-        bool spawn = _sync ? (hit && now - _lastNote >= 0.3) || now - _lastNote >= 2.0 : now - _lastNote >= 1.0;
-        if (_animate && spawn && _notes.Count < 8)
+        if (Playing && _out != null && _meter != null)
         {
-            // 本家のジュークボックスは先頭の 4 色
-            _notes.Add(new Note(_rng.Next(68, 115), 54, 0, _rng.Next(_sync ? 24 : 4)));
-            _lastNote = now;
+            if (_overflow) _scroll += _anim.Interval * 0.03f; // 約 30px/秒
+            // 実際にスピーカーから出た位置 (秒)
+            double now = Played;
+            bool hit = false, strong = false;
+            while (_meter.Onsets.TryPeek(out var t) && t.Time <= now) { _meter.Onsets.TryDequeue(out _); hit = true; strong |= t.Strong; }
+
+            // 曲に合わせる場合も、静かな部分では 2 秒ごとに出す
+            bool spawn = _sync ? (hit && now - _lastNote >= 0.2) || now - _lastNote >= 2.0 : now - _lastNote >= 1.0;
+            if (_animate && spawn && _notes.Count < 8)
+            {
+                // 本家のジュークボックスは先頭の 4 色
+                int color = _rng.Next(_sync ? 24 : 4);
+                if (_sync && strong && _notes.Count <= 6)
+                {
+                    // 強い音は左右に 2 個、色を変えて出す
+                    _notes.Add(new Note(_rng.Next(55, 76), 54, 0, color));
+                    _notes.Add(new Note(_rng.Next(106, 127), 54, 0, (color + 12) % 24));
+                }
+                else _notes.Add(new Note(_rng.Next(68, 115), 54, 0, color));
+                _lastNote = now;
+            }
         }
 
         bool moving = _notes.Count > 0;
@@ -506,6 +581,7 @@ sealed class JukeboxForm : Form
         }
         // 見た目が変わるときだけ描き直す
         if (moving || (_overflow && _scroll > 45) || (!_hideUi && (int)(170 * Progress) != _lastFill)) Render();
+        if (!Playing && _notes.Count == 0) { _anim.Stop(); _repair.Start(); }
     }
 
     void Render()
@@ -657,9 +733,9 @@ sealed class JukeboxForm : Form
         if (e.Button != MouseButtons.Left) return;
         var p = Logical(e);
         if (_hideUi) { ReleaseCapture(); SendMessage(Handle, 0xA1, 2, 0); }
-        else if (_prev.Contains(p)) Skip(-1, Playing);
+        else if (_prev.Contains(p)) Skip(-1, Active);
         else if (_play.Contains(p)) TogglePlay();
-        else if (_next.Contains(p)) Skip(1, Playing);
+        else if (_next.Contains(p)) Skip(1, Active);
         else if (_shuf.Contains(p)) ToggleShuffle();
         else if (_rep.Contains(p)) CycleRepeat();
         else if (Rectangle.Inflate(_vol, 0, 3).Contains(p)) { _volDrag = true; SetVolume((p.X - _vol.X) / (double)_vol.Width); }
@@ -687,8 +763,8 @@ sealed class JukeboxForm : Form
         if (e.KeyCode == Keys.R) CycleRepeat();
         if (e.KeyCode is Keys.Up or Keys.Down) SetVolume(_volume + (e.KeyCode == Keys.Up ? 0.05 : -0.05));
         if (e.KeyCode == Keys.Space) TogglePlay();
-        else if (e.KeyCode == Keys.Left) Skip(-1, Playing);
-        else if (e.KeyCode == Keys.Right) Skip(1, Playing);
+        else if (e.KeyCode == Keys.Left) Skip(-1, Active);
+        else if (e.KeyCode == Keys.Right) Skip(1, Active);
         else if (e.KeyCode == Keys.Escape) Close();
     }
 
@@ -728,47 +804,107 @@ sealed class JukeboxForm : Form
         ref Size size, IntPtr srcDc, ref Point src, int key, ref Blend blend, int flags);
 }
 
-// 再生する音をそのまま通しながら、音量が急に上がった時刻を記録する (軽量な簡易検出)
+// 再生する音をそのまま通しながら、音の立ち上がりを記録する
+// 低音・中音・高音に分けて変化を見るので、音が大きく鳴り続ける曲でも拾える (FFT は使わない)
 sealed class OnsetMeter(ISampleProvider source) : ISampleProvider
 {
-    public ConcurrentQueue<double> Onsets { get; } = new();
+    public ConcurrentQueue<(double Time, bool Strong)> Onsets { get; } = new();
     public WaveFormat WaveFormat => source.WaveFormat;
     public volatile float Volume = 1;
     public volatile float Target = 1; // フェードの目標 (0: 無音 / 1: 通常)
     float _gain;
+    public volatile bool Analyze = true;
+    long _silent; // 一時停止中に送った無音のサンプル数
+    public double SilentSeconds => Interlocked.Read(ref _silent) / (double)(WaveFormat.SampleRate * WaveFormat.Channels);
+
     long _total;
     int _count;
-    double _sum, _average, _last = -1;
+    float _mono, _low, _sub, _wide;           // フィルタの状態
+    double _sumLow, _sumMid, _sumHigh, _sumAll;
+    double _eLow, _eMid, _eHigh;              // 前の区間の音量 (対数)
+    bool _primed, _loud;
+    double _flux0, _flux1, _time1;            // 2 つ前と 1 つ前の変化量
+    double _mean, _var, _typical = 1, _last = -1;
 
     public int Read(float[] buffer, int offset, int count)
     {
-        int read = source.Read(buffer, offset, count);
-        int block = WaveFormat.SampleRate / 40 * WaveFormat.Channels; // 25ms
+        int channels = WaveFormat.Channels, rate = WaveFormat.SampleRate;
+        int wanted = count;
+        // 停止に向かうときは、フェードに必要な分だけ曲を読む
+        if (Target == 0) wanted = Math.Min(count, (int)Math.Ceiling(_gain * rate * 0.2f) * channels);
+        int read = wanted > 0 ? source.Read(buffer, offset, wanted) : 0;
+        int block = rate / 50; // 20ms
+        float aLow = 1 - MathF.Exp(-2 * MathF.PI * 150 / rate), aWide = 1 - MathF.Exp(-2 * MathF.PI * 2000 / rate);
+        float up = 1f / (rate * 0.05f), down = 1f / (rate * 0.2f); // 立ち上がりは速く、停止はゆっくり
         for (int i = 0; i < read; i++)
         {
             float s = buffer[offset + i];
-            if (i % WaveFormat.Channels == 0)
-            {
-                float step = 1f / (WaveFormat.SampleRate * 0.2f);
-                _gain = Target > _gain ? Math.Min(Target, _gain + step) : Math.Max(Target, _gain - step);
-            }
+            int channel = i % channels;
+            if (channel == 0)
+                _gain = Target > _gain ? Math.Min(Target, _gain + up) : Math.Max(Target, _gain - down);
             buffer[offset + i] = s * Volume * _gain;
-            _sum += s * s;
             _total++;
-            if (++_count < block) continue;
 
-            double level = Math.Sqrt(_sum / _count);
-            double time = (_total - _count) / (double)(WaveFormat.SampleRate * WaveFormat.Channels);
-            if (level > 0.01 && level > _average * 1.3 && time - _last >= 0.3)
-            {
-                if (Onsets.Count < 32) Onsets.Enqueue(time);
-                _last = time;
-            }
-            _average = _average * 0.85 + level * 0.15;
-            _sum = 0;
-            _count = 0;
+            if (!Analyze) { Reset(); continue; }
+            _mono += s;
+            if (channel != channels - 1) continue;
+            float x = _mono / channels;
+            _mono = 0;
+            _low += aLow * (x - _low);
+            _sub += aLow * (_low - _sub);
+            _wide += aWide * (x - _wide);
+            float high = x - _wide, mid = x - _low - high;
+            _sumLow += _sub * _sub;
+            _sumMid += mid * mid;
+            _sumHigh += high * high;
+            _sumAll += x * x;
+            if (++_count == block) EndBlock((_total / channels - block) / (double)rate);
+        }
+        if (read == wanted && wanted < count)
+        {
+            Array.Clear(buffer, offset + read, count - read);
+            Interlocked.Add(ref _silent, count - read);
+            _gain = 0;
+            return count;
         }
         return read;
+    }
+
+    void Reset()
+    {
+        _count = 0;
+        _mono = 0;
+        _sumLow = _sumMid = _sumHigh = _sumAll = 0;
+        _primed = false;
+        _flux0 = _flux1 = 0;
+    }
+
+    void EndBlock(double time)
+    {
+        double low = Math.Log10(1e-5 + _sumLow / _count), mid = Math.Log10(1e-5 + _sumMid / _count),
+               high = Math.Log10(1e-5 + _sumHigh / _count);
+        double flux = _primed
+            ? Math.Max(0, low - _eLow) + Math.Max(0, mid - _eMid) + Math.Max(0, high - _eHigh) : 0;
+
+        // 1 つ前の区間が山で、最近の変化より十分大きければ音符を出す
+        double threshold = _mean + 1.5 * Math.Sqrt(_var) + 0.12;
+        if (_loud && _flux1 > threshold && _flux1 >= _flux0 && _flux1 > flux && _time1 - _last >= 0.22)
+        {
+            if (Onsets.Count < 32) Onsets.Enqueue((_time1, _flux1 > _typical * 1.35));
+            _typical = 0.9 * _typical + 0.1 * _flux1;
+            _last = _time1;
+        }
+        double d = _flux1 - _mean;
+        _mean += 0.03 * d;
+        _var = 0.97 * (_var + 0.03 * d * d);
+
+        _flux0 = _flux1;
+        _flux1 = flux;
+        _time1 = time;
+        _loud = _sumAll / _count > 1e-4; // ほぼ無音は無視
+        (_eLow, _eMid, _eHigh, _primed) = (low, mid, high, true);
+        _count = 0;
+        _sumLow = _sumMid = _sumHigh = _sumAll = 0;
     }
 }
 

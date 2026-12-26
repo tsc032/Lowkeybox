@@ -1,5 +1,7 @@
 # LowkeyBox
 
+<img width="462" height="534" alt="lowkeybox" src="https://github.com/user-attachments/assets/585e79fb-f007-429a-9afb-26dd81e29af4" />
+
 **— a Minecraft-inspired jukebox for your desktop**
 
 デスクトップの片隅に常駐し、自分の好きな音楽ファイルを静かに流せる軽量ミニ音楽プレイヤーです（Windows用）。
